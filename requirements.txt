@@ -131,3 +131,11 @@ lxml
 pandas
 reportlab
 requests
+beautifulsoup4
+flask
+flask-session
+gunicorn
+lxml
+pandas
+reportlab
+requests
