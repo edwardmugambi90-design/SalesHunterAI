@@ -23,30 +23,56 @@ USER_AGENTS = [
     'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
 ]
 
-def get_random_headers():
-    """Generate realistic browser headers with rotation to avoid detection"""
+def get_random_headers(referer=None):
+    """Generate realistic browser headers with rotation to avoid detection - SUPER UNDETECTABLE"""
     user_agent = random.choice(USER_AGENTS)
+    
+    # More realistic headers that match actual browsers
+    # Note: only using gzip and deflate - requests library supports these natively
     headers = {
         'User-Agent': user_agent,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
-        'Accept-Encoding': 'gzip, deflate, br',
+        'Accept-Encoding': 'gzip, deflate',
         'DNT': '1',
         'Connection': 'keep-alive',
         'Upgrade-Insecure-Requests': '1',
         'Sec-Fetch-Dest': 'document',
         'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-Site': 'cross-site' if referer else 'none',
         'Sec-Fetch-User': '?1',
         'Cache-Control': 'max-age=0'
     }
+    
+    if referer:
+        headers['Referer'] = referer
+    
     return headers
 
-def human_delay(min_seconds=1.0, max_seconds=3.0):
-    """Add random human-like delays between requests to avoid detection"""
+def human_delay(min_seconds=0.5, max_seconds=1.5):
+    """Add random human-like delays between requests to avoid detection - optimized for speed"""
     delay = random.uniform(min_seconds, max_seconds)
     time.sleep(delay)
     return delay
+
+# Global session with connection pooling for better performance and less detection
+_session = None
+
+def get_session():
+    """Get or create a persistent session for better anti-detection"""
+    global _session
+    if _session is None:
+        _session = requests.Session()
+        _session.headers.update(get_random_headers())
+        # Add connection pooling
+        adapter = requests.adapters.HTTPAdapter(
+            pool_connections=10,
+            pool_maxsize=20,
+            max_retries=3
+        )
+        _session.mount('http://', adapter)
+        _session.mount('https://', adapter)
+    return _session
 
 def retry_with_backoff(func, max_retries=3, initial_delay=1):
     """Retry a function with exponential backoff for better reliability"""
@@ -539,26 +565,29 @@ def scrape_bing_business_data(business_name, location, use_duckduckgo=False):
     }
 
 def _fallback_scrape_yellow_pages(business_type, location):
-    """Scrape real businesses from DuckDuckGo"""
+    """Scrape real businesses from DuckDuckGo - SUPER UNDETECTABLE"""
     clients = []
     print(f"  Scraping DuckDuckGo for real {business_type} businesses...")
     
     try:
-        query = quote_plus(f"{business_type} company {location} contact")
+        # Super undetectable headers - fresh for each request
+        headers = get_random_headers(referer='https://duckduckgo.com/')
+        
+        query = quote_plus(f"{business_type} {location}")
         url = f"https://html.duckduckgo.com/html/?q={query}"
         
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-        }
+        print(f"  DEBUG: Fetching URL: {url}")
+        # Use requests directly instead of session to avoid stale cookies
+        response = requests.get(url, headers=headers, timeout=15, allow_redirects=True)
+        print(f"  DEBUG: Response status: {response.status_code}, Content length: {len(response.content)}")
+        print(f"  DEBUG: Content-Type: {response.headers.get('Content-Type', 'unknown')}")
         
-        response = requests.get(url, headers=headers, timeout=10)
         soup = BeautifulSoup(response.content, 'html.parser')
         
         results = soup.find_all('div', class_='result')
+        print(f"  DEBUG: Found {len(results)} results in HTML")
         
-        for result in results[:3]:
+        for idx, result in enumerate(results[:10]):
             try:
                 title_elem = result.find('a', class_='result__a')
                 snippet_elem = result.find('a', class_='result__snippet')
@@ -569,6 +598,8 @@ def _fallback_scrape_yellow_pages(business_type, location):
                     result_url = title_elem.get('href', '')
                     snippet = snippet_elem.get_text(strip=True) if snippet_elem else ''
                     display_url = url_elem.get_text(strip=True) if url_elem else ''
+                    
+                    print(f"    DEBUG Result #{idx+1}: {business_name[:50]}")
                     
                     name_lower = business_name.lower()
                     
@@ -593,15 +624,18 @@ def _fallback_scrape_yellow_pages(business_type, location):
                     ]
                     
                     if len(business_name) < 3:
+                        print(f"    SKIP: Too short")
                         continue
                     
                     if any(skip in name_lower for skip in skip_keywords):
+                        print(f"    SKIP: Matches skip keyword")
                         continue
                     
                     if any(re.search(pattern, name_lower) for pattern in skip_patterns):
+                        print(f"    SKIP: Matches skip pattern")
                         continue
                     
-
+                    print(f"    ✓ ADDED: {business_name[:50]}")
                     
                     phone = ''
                     phone_match = re.search(r'\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}', snippet)
@@ -615,27 +649,27 @@ def _fallback_scrape_yellow_pages(business_type, location):
                         else:
                             website = f'https://{display_url}'
                     
-                    bing_data = scrape_bing_business_data(business_name, location)
-                    
+                    # PERFORMANCE FIX: Skip deep search during initial scraping
+                    # Deep search will be done later on-demand for selected leads
                     clients.append({
                         'business_name': business_name[:100],
                         'rating': 0.0,
-                        'website': website or bing_data.get('website_url', ''),
+                        'website': website,
                         'phone': phone,
                         'email': '',
                         'address': location,
                         'source': 'Yellow Pages',
                         'source_url': result_url,
                         'reviews_count': 0,
-                        'negative_reviews_count': bing_data.get('reviews_found', 0),
-                        'has_social_media': len(bing_data.get('social_media', [])) > 0,
-                        'social_platforms': bing_data.get('social_media', []),
-                        'social_media_links': bing_data.get('social_media_links', {}),
-                        'online_mentions': bing_data.get('mentions', 0),
+                        'negative_reviews_count': 0,
+                        'has_social_media': False,
+                        'social_platforms': [],
+                        'social_media_links': {},
+                        'online_mentions': 0,
                         'response_rate': 0,
                         'website_speed': 'Unknown',
-                        'bing_intelligence': bing_data,
-                        'evidence_sources': bing_data.get('evidence_sources', [])
+                        'bing_intelligence': {},
+                        'evidence_sources': []
                     })
                     
                     if len(clients) >= 2:
@@ -651,21 +685,22 @@ def _fallback_scrape_yellow_pages(business_type, location):
     return clients
 
 def _fallback_scrape_yelp(business_type, location):
-    """Scrape real businesses from alternative search"""
+    """Scrape real businesses from alternative search - SUPER UNDETECTABLE"""
     clients = []
     print(f"  Scraping for real {business_type} businesses (source 2)...")
     
     try:
-        time.sleep(random.uniform(1, 2))
+        human_delay(0.5, 1.0)
         query = quote_plus(f"{business_type} near {location}")
         url = f"https://html.duckduckgo.com/html/?q={query}"
         
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        }
+        # Super undetectable headers
+        headers = get_random_headers(referer='https://duckduckgo.com/')
         
-        response = requests.get(url, headers=headers, timeout=10)
+        print(f"  DEBUG Yelp: Fetching {url}")
+        response = requests.get(url, headers=headers, timeout=15, allow_redirects=True)
+        print(f"  DEBUG Yelp: Status {response.status_code}, Length {len(response.content)}")
+        
         soup = BeautifulSoup(response.content, 'html.parser')
         
         results = soup.find_all('div', class_='result')
@@ -718,27 +753,26 @@ def _fallback_scrape_yelp(business_type, location):
                     if phone_match:
                         phone = phone_match.group(0)
                     
-                    bing_data = scrape_bing_business_data(business_name, location)
-                    
+                    # PERFORMANCE FIX: Skip deep search during initial scraping
                     clients.append({
                         'business_name': business_name[:100],
                         'rating': 0.0,
-                        'website': bing_data.get('website_url', ''),
+                        'website': '',
                         'phone': phone,
                         'email': '',
                         'address': location,
                         'source': 'Yelp',
                         'source_url': result_url,
                         'reviews_count': 0,
-                        'negative_reviews_count': bing_data.get('reviews_found', 0),
-                        'has_social_media': len(bing_data.get('social_media', [])) > 0,
-                        'social_platforms': bing_data.get('social_media', []),
-                        'social_media_links': bing_data.get('social_media_links', {}),
-                        'online_mentions': bing_data.get('mentions', 0),
+                        'negative_reviews_count': 0,
+                        'has_social_media': False,
+                        'social_platforms': [],
+                        'social_media_links': {},
+                        'online_mentions': 0,
                         'response_rate': 0,
                         'website_speed': 'Unknown',
-                        'bing_intelligence': bing_data,
-                        'evidence_sources': bing_data.get('evidence_sources', [])
+                        'bing_intelligence': {},
+                        'evidence_sources': []
                     })
                     
                     if len(clients) >= 2:
@@ -754,21 +788,22 @@ def _fallback_scrape_yelp(business_type, location):
     return clients
 
 def _fallback_scrape_google_maps(business_type, location):
-    """Scrape real businesses from web search"""
+    """Scrape real businesses from web search - SUPER UNDETECTABLE"""
     clients = []
     print(f"  Scraping for real {business_type} businesses (source 3)...")
     
     try:
-        time.sleep(random.uniform(1, 2))
+        human_delay(0.5, 1.0)
         query = quote_plus(f"best {business_type} in {location}")
         url = f"https://html.duckduckgo.com/html/?q={query}"
         
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml',
-        }
+        # Super undetectable headers
+        headers = get_random_headers(referer='https://duckduckgo.com/')
         
-        response = requests.get(url, headers=headers, timeout=10)
+        print(f"  DEBUG GMaps: Fetching {url}")
+        response = requests.get(url, headers=headers, timeout=15, allow_redirects=True)
+        print(f"  DEBUG GMaps: Status {response.status_code}, Length {len(response.content)}")
+        
         soup = BeautifulSoup(response.content, 'html.parser')
         
         results = soup.find_all('div', class_='result')
@@ -821,27 +856,26 @@ def _fallback_scrape_google_maps(business_type, location):
                     if phone_match:
                         phone = phone_match.group(0)
                     
-                    bing_data = scrape_bing_business_data(business_name, location)
-                    
+                    # PERFORMANCE FIX: Skip deep search during initial scraping
                     clients.append({
                         'business_name': business_name[:100],
                         'rating': 0.0,
-                        'website': bing_data.get('website_url', ''),
+                        'website': '',
                         'phone': phone,
                         'email': '',
                         'address': location,
                         'source': 'Google Maps',
                         'source_url': result_url,
                         'reviews_count': 0,
-                        'negative_reviews_count': bing_data.get('reviews_found', 0),
-                        'has_social_media': len(bing_data.get('social_media', [])) > 0,
-                        'social_platforms': bing_data.get('social_media', []),
-                        'social_media_links': bing_data.get('social_media_links', {}),
-                        'online_mentions': bing_data.get('mentions', 0),
+                        'negative_reviews_count': 0,
+                        'has_social_media': False,
+                        'social_platforms': [],
+                        'social_media_links': {},
+                        'online_mentions': 0,
                         'response_rate': 0,
                         'website_speed': 'Unknown',
-                        'bing_intelligence': bing_data,
-                        'evidence_sources': bing_data.get('evidence_sources', [])
+                        'bing_intelligence': {},
+                        'evidence_sources': []
                     })
                     
                     if len(clients) >= 2:
